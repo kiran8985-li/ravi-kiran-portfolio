@@ -25,6 +25,7 @@ button{font-family:inherit;cursor:pointer}
 h1,h2,h3{font-family:Fraunces,Georgia,serif;font-weight:600;margin:0;letter-spacing:-.01em}
 #gl{position:fixed;inset:0;width:100%;height:100%;display:block;z-index:0}
 #film{position:relative;height:1300vh;z-index:1}
+body.gov{touch-action:none}
 #stage{position:fixed;inset:0;z-index:2;pointer-events:none}
 .beat{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:center;padding:0 7vw;visibility:hidden;opacity:0;will-change:opacity,transform}
 .beat.live{pointer-events:auto}
@@ -611,8 +612,9 @@ function updHud(T){
 const film=$('#film');
 function filmScroll(){return Math.max(1,film.offsetHeight-innerHeight);}
 const jump=y=>scrollTo({top:y,left:0,behavior:'instant'});
-function scrollToT(T){const y1=T/TMAX*filmScroll();if(reduce){jump(y1);return;}const y0=scrollY,t0=performance.now(),d=clamp(Math.abs(y1-y0)/innerHeight*120,600,2200);
-  (function st(n){const t=Math.min(1,(n-t0)/d),e=t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2;jump(y0+(y1-y0)*e);if(t<1)requestAnimationFrame(st);})(t0);}
+let animId=0;
+function scrollToT(T){const y1=T/TMAX*filmScroll();if(reduce){jump(y1);return;}const myId=++animId;if(typeof GOV!=='undefined'){GOV.tgt=null;GOV.v=0;}const y0=scrollY,t0=performance.now(),d=clamp(Math.abs(y1-y0)/innerHeight*120,600,2200);
+  (function st(n){if(myId!==animId)return;const t=Math.min(1,(n-t0)/d),e=t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2;jump(y0+(y1-y0)*e);if(t<1)requestAnimationFrame(st);})(t0);}
 segBtns.forEach(b=>b.onclick=()=>scrollToT(+b.dataset.t));
 $('#brand').onclick=e=>{e.preventDefault();if(scrollY<40&&introOn&&!reduce&&introT>5.5&&gl){introT=-1.1;introP=0;introG=0;introFlash=false;return;}scrollToT(0);};
 $$('a[href="#top"]:not(#brand)').forEach(a=>a.onclick=e=>{e.preventDefault();scrollTo({top:0,behavior:'smooth'});});
@@ -996,6 +998,49 @@ function updPast(){
   if(on!==dockOn){dockOn=on;dockLinks.forEach((a,i)=>a.classList.toggle('on',i===on));}
   if(!reduce)shots.forEach(f=>{const r=f.getBoundingClientRect();if(r.bottom<-300||r.top>innerHeight+300)return;const base=r.top-(f._ty||0),ty=-(base+r.height/2-innerHeight/2)/innerHeight*40;f._ty=ty;f.style.translate=`0 ${ty.toFixed(1)}px`;});
 }
+/* scroll governor: while the film plays, wheel / trackpad / swipe / keys move the page at a capped, eased speed
+   (fast flicks glide instead of flying through the story), then hand back to normal scrolling at the end of the film */
+const GOV={tgt:null,v:0,last:-99,drag:false,on:false},GOV_VMAX=1.7;
+function govNudge(d){const fs=filmScroll(),lead=innerHeight*0.85;
+  if(GOV.tgt===null||Math.abs(scrollY-GOV.last)>6)GOV.tgt=scrollY;
+  GOV.tgt=clamp(GOV.tgt+d,Math.max(0,scrollY-lead),Math.min(fs,scrollY+lead));}
+function govStep(dt){
+  const fs=filmScroll(),on=!reduce&&scrollY<fs-1;
+  if(on!==GOV.on){GOV.on=on;document.body.classList.toggle('gov',on);}
+  if(GOV.tgt===null)return;
+  if(!on&&GOV.tgt<fs-1){GOV.tgt=null;return;}
+  if(!GOV.drag){if(Math.abs(GOV.v)>15){govNudge(GOV.v*dt);GOV.v*=Math.exp(-dt*3.4);}else GOV.v=0;}
+  const cap=GOV_VMAX*fs/TMAX,df=GOV.tgt-scrollY;
+  if(Math.abs(df)<1.5&&!GOV.drag&&GOV.v===0){jump(GOV.tgt);GOV.tgt=null;return;}
+  const step=clamp(df*(1-Math.exp(-dt*(GOV.drag?16:9))),-cap*dt,cap*dt);
+  jump(scrollY+step);GOV.last=scrollY;
+}
+addEventListener('wheel',e=>{
+  if(reduce||e.ctrlKey||e.defaultPrevented)return;
+  const fs=filmScroll();if(scrollY>fs+2||(scrollY>=fs-1&&e.deltaY>=0))return;
+  e.preventDefault();animId++;GOV.v=0;
+  govNudge(clamp(e.deltaY*(e.deltaMode===1?32:e.deltaMode===2?innerHeight:1),-140,140));
+},{passive:false});
+let tg=null;
+addEventListener('touchstart',e=>{
+  if(reduce||!GOV.on||e.touches.length!==1){tg=null;return;}
+  animId++;tg={y:e.touches[0].clientY,t:performance.now(),moved:false,v:0};GOV.drag=true;GOV.v=0;
+  if(GOV.tgt===null||Math.abs(scrollY-GOV.last)>6)GOV.tgt=scrollY;
+},{passive:true});
+addEventListener('touchmove',e=>{
+  if(!tg)return;const y=e.touches[0].clientY,now=performance.now(),dy=tg.y-y;
+  if(!tg.moved&&Math.abs(dy)<4)return;tg.moved=true;
+  if(e.cancelable)e.preventDefault();
+  govNudge(dy);tg.v=tg.v*0.55+(dy/Math.max(1,now-tg.t)*1000)*0.45;tg.y=y;tg.t=now;
+},{passive:false});
+const govEnd=e=>{if(!tg)return;GOV.drag=false;GOV.v=(tg.moved&&e.type==='touchend'&&performance.now()-tg.t<90)?clamp(tg.v,-3500,3500):0;tg=null;};
+addEventListener('touchend',govEnd,{passive:true});addEventListener('touchcancel',govEnd,{passive:true});
+addEventListener('keydown',e=>{
+  if(reduce||!GOV.on||e.defaultPrevented||e.altKey||e.ctrlKey||e.metaKey||document.activeElement!==document.body)return;
+  const k=e.key;let d=0;
+  if(k==='ArrowDown')d=90;else if(k==='ArrowUp')d=-90;else if(k==='PageDown'||(k===' '&&!e.shiftKey))d=innerHeight*0.8;else if(k==='PageUp'||(k===' '&&e.shiftKey))d=-innerHeight*0.8;
+  if(!d)return;e.preventDefault();animId++;GOV.v=0;govNudge(d);
+});
 /* scroll-speed control: the film never plays faster than VMAX timeline-seconds per second, however hard the page is flicked */
 let Ts=0,last=performance.now(),time=0,tv=0,snapT=0;const VMAX=1.9;
 function loop(now){
@@ -1004,6 +1049,7 @@ function loop(now){
   if(!ldDone&&ldReady&&(nameReady||!gl)&&now-ldStart>1200)openLoader();
   /* the intro runs on accumulated frame time, so a startup hitch can't skip part of it */
   if(introOn&&!reduce){introT+=dt*(scrollY>80&&introT<5.2?5:1);introG=clamp((introT+1.0)/4.2,0,1);introP=clamp((introT-3.4)/1.6,0,1);}
+  govStep(dt);
   const fs=filmScroll();const past=scrollY>fs+innerHeight*0.35;
   document.body.classList.toggle('past',past);
   const target=clamp(scrollY/fs,0,1)*TMAX;
