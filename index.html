@@ -996,7 +996,8 @@ function updPast(){
   if(on!==dockOn){dockOn=on;dockLinks.forEach((a,i)=>a.classList.toggle('on',i===on));}
   if(!reduce)shots.forEach(f=>{const r=f.getBoundingClientRect();if(r.bottom<-300||r.top>innerHeight+300)return;const base=r.top-(f._ty||0),ty=-(base+r.height/2-innerHeight/2)/innerHeight*40;f._ty=ty;f.style.translate=`0 ${ty.toFixed(1)}px`;});
 }
-let Ts=0,last=performance.now(),time=0;
+/* scroll-speed control: the film never plays faster than VMAX timeline-seconds per second, however hard the page is flicked */
+let Ts=0,last=performance.now(),time=0,tv=0,snapT=0;const VMAX=1.9;
 function loop(now){
   requestAnimationFrame(loop);
   const dt=Math.min(0.1,(now-last)/1000);last=now;time+=dt;
@@ -1006,7 +1007,13 @@ function loop(now){
   const fs=filmScroll();const past=scrollY>fs+innerHeight*0.35;
   document.body.classList.toggle('past',past);
   const target=clamp(scrollY/fs,0,1)*TMAX;
-  Ts+=(target-Ts)*(reduce?1:1-Math.exp(-dt*5));
+  if(reduce||past||snapT>0){Ts=target;tv=0;if(snapT>0)snapT--;}
+  else{
+    const df=target-Ts,want=clamp(df*5,-VMAX,VMAX);
+    tv+=(want-tv)*(1-Math.exp(-dt*8));
+    const nT=Ts+tv*dt;
+    if((target-nT)*df<=0){Ts=target;tv=0;}else Ts=nT;
+  }
   cx+=(mxp-cx)*Math.min(1,dt*20);cy+=(myp-cy)*Math.min(1,dt*20);
   $('#cur').style.transform=`translate(${cx}px,${cy}px)`;
   if(past){updPast();openLoader();return;}
@@ -1016,7 +1023,7 @@ function loop(now){
 requestAnimationFrame(loop);
 /* test hook: ?t=6.5 jumps the film to that moment, ?s=experience jumps to a section */
 {const q=new URLSearchParams(location.search);const qt=q.get('t'),qs=q.get('s');
- if(qt!==null||qs)setTimeout(()=>{if(qt!==null)scrollTo(0,+qt/TMAX*filmScroll());if(qs){const el=document.getElementById(qs);if(el)el.scrollIntoView();}},400);}
+ if(qt!==null||qs)setTimeout(()=>{snapT=3;if(qt!==null)scrollTo(0,+qt/TMAX*filmScroll());if(qs){const el=document.getElementById(qs);if(el)el.scrollIntoView();}},400);}
 </script>
 </body>
 </html>
